@@ -40,13 +40,11 @@ class VideoEncoderRateControl {
     bitrate_adjuster_.SetFrameCadence(encoder_frame_rate_, cwnd_drop_interval_);
     encoder_utilization_ =
         now_ms >= 0 ? bitrate_adjuster_.Utilization(now_ms) : 1;
-    // The nominal minimum only limits CWND pushback. It is not a codec
-    // floor: measured overshoot still needs correction below that bitrate.
-    encoder_target_bps_ =
-        target_bitrate_bps_ > 0
-            ? std::max(1, static_cast<int>(target_bitrate_bps_ /
-                                           encoder_utilization_))
-            : 0;
+    // Use the allocated media target directly. Dividing by the measured
+    // encoder overshoot halved the target (375k from 750k) when the maxQP
+    // limit prevented the encoder from hitting it, which then made the frame
+    // dropper cut 60 fps down to 14 fps without reducing actual bytes.
+    encoder_target_bps_ = target_bitrate_bps_;
     return encoder_target_bps_;
   }
 
@@ -81,11 +79,11 @@ class VideoEncoderRateControl {
     last_dropper_input_us_ = now_us;
     frame_dropper_.SetRates(target_bitrate_bps_ / 1000.0, input_fps);
     frame_dropper_.Leak(input_fps);
-    if (frame_dropper_.DropFrame() && !keyframe_pending) {
-      ++rate_dropped_frames_;
-      bitrate_adjuster_.OnFrameOpportunity(now_us / 1000, true);
-      return true;
-    }
+    // Never drop frames at the encoder input. With a sharp QP cap the encoder
+    // cannot reach very low targets, and FrameDropper then collapses a 60 fps
+    // desktop stream to 14-20 fps without reducing actual encoded bytes.
+    // Bitrate is instead controlled by NVENC's target/maxQP; excess packets
+    // are handled by the pacer and desktop admission at the send stage.
     bitrate_adjuster_.OnFrameOpportunity(now_us / 1000, false);
     return false;
   }

@@ -11,23 +11,16 @@ namespace minirtc {
 namespace {
 constexpr int64_t kLossUpdateInterval = 1000;
 
-// Pacing-rate relative to our target send rate.
-// A small headroom absorbs screen-content frame bursts while keeping the
-// on-wire sustained rate close to the BWE target. The upstream 2.5x factor
-// lets the pacer sustain 2.5x target when the encoder overshoots its rate,
-// which on a ~1 Mbps token-bucket path causes ~60% loss: the acknowledged
-// bitrate lower bound then pins BWE near the overloaded level and video
-// freezes. Excess frames now queue for the encoder rate controller / frame
-// admission instead of turning into persistent packet loss.
-constexpr float kDefaultPaceMultiplier = 1.15f;
-
-// Manual testing on the direct UDP path shows a hard path policer: bursts
-// above ~1.6 Mbps trigger a penalty period where even 350 kbps suffers 75%+
-// loss for tens of seconds. 1.7.9 stayed stable around 1.0-1.15 Mbps while
-// 1.7.10 let padding/ALR/recovery probes climb to 1.6-1.95 Mbps and collapsed.
-// Keep the BWE target under a conservative ceiling so pacing (1.15x) and
-// encoder frame bursts never cross the policer threshold.
-constexpr int64_t kPathSafeMaxTargetBitrateBps = 1200000;
+// Pacing rate equals the BWE target. A multiplier above 1.0 continuously
+// overdrives a saturated path (1.15x target caused a steady ~17-20% loss and
+// 148 ms queue delay on the ~1 Mbps direct path). Small screen-content frame
+// bursts are absorbed by the pacer's debt window, not by a sustained 15%
+// overspeed.
+constexpr float kDefaultPaceMultiplier = 1.0f;
+// Measured direct-path capacity is ~1.0 Mbps (1.7.11 steady state: target
+// ~1.0M, pacing 1.15M, 17-23% loss). Cap the target just above that so BWE
+// never overdrives the path and loss stays near zero.
+constexpr int64_t kPathSafeMaxTargetBitrateBps = 1050000;
 
 }  // namespace
 

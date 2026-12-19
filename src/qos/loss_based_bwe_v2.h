@@ -120,7 +120,10 @@ class LossBasedBweV2 {
     double lower_bound_by_acked_rate_factor = 1.0;
     double hold_duration_factor = 2.0;
     bool use_byte_loss_rate = true;
-    TimeDelta padding_duration = TimeDelta::Seconds(2);
+    // Disabled: LBWE padding probing ramps the estimate during idle and then
+    // collides with limited-path capacity when real desktop content resumes.
+    // Real encoded media traffic (and its ACK rate) drives the estimate now.
+    TimeDelta padding_duration = TimeDelta::Zero();
     bool bound_best_candidate = true;
     double median_sending_rate_factor = 2.0;
   };
