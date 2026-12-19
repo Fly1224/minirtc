@@ -839,8 +839,26 @@ int IceTransportController::SendVideo(const MiniRtcVideoFrame* video_frame,
   }
 
   if (task_queue_encode_) {
+    // A low-bandwidth link cannot carry a 1080p stream at 60 fps without
+    // crushing every frame to QP 45+. Trade excess frame rate for per-frame
+    // bits so text stays readable at the same BWE target.
+    const int64_t bwe_target_bps = target_bitrate_ > 0
+                                       ? target_bitrate_
+                                       : video_transport_bitrate_bps_.load();
+    int effective_max_frame_rate = media_config_.max_frame_rate;
+    if (bwe_target_bps > 0 && effective_max_frame_rate > 15) {
+      if (bwe_target_bps < 1000000) {
+        effective_max_frame_rate = std::min(effective_max_frame_rate, 15);
+      } else if (bwe_target_bps < 1600000) {
+        effective_max_frame_rate = std::min(effective_max_frame_rate, 20);
+      } else if (bwe_target_bps < 2800000) {
+        effective_max_frame_rate = std::min(effective_max_frame_rate, 30);
+      } else if (bwe_target_bps < 4500000) {
+        effective_max_frame_rate = std::min(effective_max_frame_rate, 45);
+      }
+    }
     if (!video_frame_cadences_[channel_name].Accept(
-            clock_->CurrentTimeUs(), media_config_.max_frame_rate))
+            clock_->CurrentTimeUs(), effective_max_frame_rate))
       return 0;
     context->capture_input_frame_total.fetch_add(1,
                                                  std::memory_order_relaxed);
@@ -855,7 +873,7 @@ int IceTransportController::SendVideo(const MiniRtcVideoFrame* video_frame,
                                             media_config_.min_bitrate, 0);
       }
       if (context->video_rate_control.DropFrame(
-              clock_->CurrentTimeUs(), media_config_.max_frame_rate,
+              clock_->CurrentTimeUs(), effective_max_frame_rate,
               keyframe_pending)) {
         return 0;
       }
@@ -4487,7 +4505,8 @@ bool IceTransportController::Process() {
       LOG_INFO(
           "Video send state: channel={} bwe_target_bps={} available_bps={} "
           "video_budget_bps={} fec_media_bps={} applied_encoder_bps={} "
-          "desired_encoder_bps={} encoded_bps={} cwnd_ratio={}",
+          "desired_encoder_bps={} encoded_bps={} cwnd_ratio={} input_fps={} "
+          "encoded_fps={} rate_dropped={} send_dropped={}",
           channel_name, target_bitrate_, available_transport_bitrate_,
           video_transport_bitrate_bps_.load(),
           static_cast<int64_t>(context->fec_protection.media_bitrate_bps),
@@ -4495,7 +4514,11 @@ bool IceTransportController::Process() {
           context->desired_target_bitrate.value_or(-1),
           static_cast<int64_t>(
               context->video_rate_control.encoded_bitrate_bps(now_ms)),
-          cwnd_reduce_ratio_);
+          cwnd_reduce_ratio_,
+          context->video_rate_control.encoder_input_fps(now_ms),
+          context->measured_encoded_frame_rate,
+          context->video_rate_control.rate_dropped_frames(),
+          context->video_rate_control.cwnd_dropped_frames());
     }
   }
 
