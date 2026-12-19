@@ -66,7 +66,7 @@ int NvidiaVideoEncoder::Init(const MediaCodecConfig& config) {
   // quarter of the captured frames at encode-queue admission. Quality is traded
   // through bitrate and QP instead, which is the knob that matches the real
   // constraint, and screen content gains little from the slower tiers anyway.
-  preset_guid_ = NV_ENC_PRESET_P1_GUID;
+  preset_guid_ = NV_ENC_PRESET_P4_GUID;
   tuning_info_ = NV_ENC_TUNING_INFO::NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
 
   try {
@@ -82,7 +82,7 @@ int NvidiaVideoEncoder::Init(const MediaCodecConfig& config) {
     char device_name[80];
     ck(cuDeviceGetName_ld(device_name, sizeof(device_name), cuda_device_));
     LOG_INFO("H.264 encoder using [{}]", device_name);
-    LOG_INFO("H.264 encoder preset [P1] tuning [ULTRA_LOW_LATENCY]");
+    LOG_INFO("H.264 encoder preset [P4] tuning [ULTRA_LOW_LATENCY]");
     ck(cuCtxCreate_ld(&cuda_context_, 0, cuda_device_));
 
     encoder_ = new NvEncoderCuda(cuda_context_, frame_width_, frame_height_,
@@ -137,9 +137,9 @@ int NvidiaVideoEncoder::Init(const MediaCodecConfig& config) {
     encodeConfig.rcParams.minQP.qpIntra = 18;
     encodeConfig.rcParams.minQP.qpInterP = 20;
     encodeConfig.rcParams.minQP.qpInterB = 22;
-    encodeConfig.rcParams.maxQP.qpIntra = 38;
-    encodeConfig.rcParams.maxQP.qpInterP = 40;
-    encodeConfig.rcParams.maxQP.qpInterB = 42;
+    encodeConfig.rcParams.maxQP.qpIntra = 40;
+    encodeConfig.rcParams.maxQP.qpInterP = 42;
+    encodeConfig.rcParams.maxQP.qpInterB = 44;
 
     encodeConfig.rcParams.averageBitRate = average_bitrate_;
     // use the default VBV buffer size

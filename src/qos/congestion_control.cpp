@@ -17,10 +17,11 @@ constexpr int64_t kLossUpdateInterval = 1000;
 // bursts are absorbed by the pacer's debt window, not by a sustained 15%
 // overspeed.
 constexpr float kDefaultPaceMultiplier = 1.0f;
-// Measured direct-path capacity is ~1.0 Mbps (1.7.11 steady state: target
-// ~1.0M, pacing 1.15M, 17-23% loss). Cap the target just above that so BWE
-// never overdrives the path and loss stays near zero.
-constexpr int64_t kPathSafeMaxTargetBitrateBps = 1050000;
+// 1.7.12 steady state: target 1.05M with pacing == target still lost ~8%
+// (ack ~1.0M), so usable one-way capacity is just under 1.0 Mbps. Keep a small
+// safety margin below it so loss stays at/near zero and the pacer queue (hence
+// video delay and frame admission) does not build up.
+constexpr int64_t kPathSafeMaxTargetBitrateBps = 930000;
 
 }  // namespace
 
