@@ -362,7 +362,7 @@ int NvidiaVideoEncoder::SetTargetBitrate(int bitrate) {
   NV_ENC_RECONFIGURE_PARAMS reconfig_params;
   memset(&reconfig_params, 0, sizeof(reconfig_params));
   reconfig_params.version = NV_ENC_RECONFIGURE_PARAMS_VER;
-  NV_ENC_INITIALIZE_PARAMS init_params;
+  NV_ENC_INITIALIZE_PARAMS init_params = {NV_ENC_INITIALIZE_PARAMS_VER};
   NV_ENC_CONFIG encode_config = {NV_ENC_CONFIG_VER};
   init_params.encodeConfig = &encode_config;
   encoder_->GetInitializeParams(&init_params);

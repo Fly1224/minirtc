@@ -82,22 +82,19 @@ NetworkControlUpdate CongestionControl::SetRelayPath(bool relay_path,
   const DataRate start =
       DataRate::BitsPerSec(relay_path ? starting_bitrates_.relay_bps
                                       : starting_bitrates_.direct_bps);
-  bandwidth_estimation_->OnRouteChange(
-      relay_path ? relay_config_.loss_recovery_max_increase : 1.3);
-  if (relay_path) {
-    LOG_INFO("Relay QoS: probe_duration_ms={} probe_delta_ms={} "
-             "loss_recovery_max_increase={} probe_settle_ms={} "
-             "further_probe_scale={} startup_retries={} startup_window_ms={} "
-             "continuation_observation_ms={} failed_probe_backoff_ms={}",
-             relay_config_.probe_duration_ms,
-             relay_config_.probe_delta_ms,
-             relay_config_.loss_recovery_max_increase,
-             relay_config_.probe_settle_ms, relay_config_.further_probe_scale,
-             relay_config_.initial_retry_limit,
-             relay_config_.initial_retry_window_ms,
-             relay_config_.continuation_observation_ms,
-             relay_config_.failed_probe_backoff_ms);
-  }
+  bandwidth_estimation_->OnRouteChange(relay_config_.loss_recovery_max_increase);
+  LOG_INFO("Path QoS: path={} probe_duration_ms={} probe_delta_ms={} "
+           "loss_recovery_max_increase={} probe_settle_ms={} "
+           "further_probe_scale={} startup_retries={} startup_window_ms={} "
+           "continuation_observation_ms={} failed_probe_backoff_ms={}",
+           relay_path ? "relay" : "direct", relay_config_.probe_duration_ms,
+           relay_config_.probe_delta_ms,
+           relay_config_.loss_recovery_max_increase,
+           relay_config_.probe_settle_ms, relay_config_.further_probe_scale,
+           relay_config_.initial_retry_limit,
+           relay_config_.initial_retry_window_ms,
+           relay_config_.continuation_observation_ms,
+           relay_config_.failed_probe_backoff_ms);
   if (initial_constraints_) {
     initial_constraints_->starting_rate = start;
     return update;
@@ -176,14 +173,17 @@ NetworkControlUpdate CongestionControl::OnProcessInterval(ProcessInterval msg) {
     const auto ack = acknowledged_bitrate_estimator_->bitrate();
     const auto loss = loss_tracker_.recent();
     const auto pacing = GetPacingRates(msg.at_time);
-    LOG_DEBUG("BWE state: target_bps={} ack_bps={} in_alr={} limited_cause={} "
-              "settled_lost={} settled_packets={} pacing_bps={} padding_bps={} "
-              "feedback={}",
-              last_loss_based_target_rate_.bps(), ack ? ack->bps() : 0,
-              start_time_ms.has_value(),
-              last_probe_limited_cause_ ? static_cast<int>(*last_probe_limited_cause_) : -1,
-              loss.lost, loss.packets, pacing.data_rate().bps(),
-              pacing.pad_rate().bps(), first_feedback_received_);
+    LOG_INFO("BWE state: target_bps={} ack_bps={} in_alr={} limited_cause={} "
+             "settled_lost={} settled_packets={} pacing_bps={} padding_bps={} "
+             "feedback={} loss_q8={} lbwe_ready={} lbwe_state={}",
+             last_loss_based_target_rate_.bps(), ack ? ack->bps() : 0,
+             start_time_ms.has_value(),
+             last_probe_limited_cause_ ? static_cast<int>(*last_probe_limited_cause_) : -1,
+             loss.lost, loss.packets, pacing.data_rate().bps(),
+             pacing.pad_rate().bps(), first_feedback_received_,
+             bandwidth_estimation_->fraction_loss(),
+             bandwidth_estimation_->loss_based_ready() ? 1 : 0,
+             static_cast<int>(bandwidth_estimation_->loss_based_state()));
     probe_controller_->LogState(msg.at_time);
   }
 
@@ -387,7 +387,7 @@ NetworkControlUpdate CongestionControl::OnTransportPacketsFeedback(
     probe_bitrate.reset();
   if (probe_bitrate)
     probe_controller_->OnProbeResult(probe_id, received_fraction);
-  if (relay_path_ && relay_config_.probe_settle_ms > 0) {
+  if (relay_config_.probe_settle_ms > 0) {
     // Partial relay feedback is only a candidate. Adopt it after the full
     // send and sufficient actual receipts; another probe additionally waits
     // for the following loss feedback to settle.

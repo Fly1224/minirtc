@@ -82,6 +82,7 @@ class SendSideBandwidthEstimation {
 
   DataRate target_rate() const;
   LossBasedState loss_based_state() const;
+  bool loss_based_ready() const { return loss_based_bwe_->IsReady(); }
   // Return whether the current rtt is higher than the rtt limited configured in
   // RttBasedBackoff.
   bool IsRttAboveLimit() const;

@@ -354,7 +354,31 @@ void SendSideBandwidthEstimation::UpdateEstimate(Timestamp at_time) {
   if (loss_based_bwe_->IsReady()) {
     const auto result = loss_based_bwe_->GetLossBasedResult();
     loss_based_state_ = result.state;
-    UpdateTargetBitrate(result.bandwidth_estimate, at_time);
+    DataRate estimate = result.bandwidth_estimate;
+    // Safety net independent of LossBasedBweV2's internal state: when settled
+    // feedback still reports severe loss, back the encoder target off using
+    // the classic multiplicative decrease instead of trusting a stale or
+    // optimistic loss-based estimate. This prevents high-loss freeze loops
+    // where startup probes ratchet the estimate up and never come back down.
+    const float loss = last_fraction_loss_ / 256.0f;
+    const bool fresh_loss = !last_loss_packet_report_.IsInfinite() &&
+                            at_time - last_loss_packet_report_ <
+                                TimeDelta::Seconds(2);
+    if (fresh_loss && loss > high_loss_threshold_ &&
+        !has_decreased_since_last_fraction_loss_ &&
+        (at_time - time_last_decrease_) >=
+            (kBweDecreaseInterval + last_round_trip_time_)) {
+      DataRate loss_capped = DataRate::BitsPerSec(
+          (current_target_.bps() *
+           static_cast<double>(512 - last_fraction_loss_)) /
+          512.0);
+      if (loss_capped < estimate) {
+        time_last_decrease_ = at_time;
+        has_decreased_since_last_fraction_loss_ = true;
+        estimate = loss_capped;
+      }
+    }
+    UpdateTargetBitrate(estimate, at_time);
     return;
   }
   if (last_loss_packet_report_.IsInfinite()) {

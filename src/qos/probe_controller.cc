@@ -136,7 +136,7 @@ std::vector<ProbeClusterConfig> ProbeController::InitiateExponentialProbing(
     probes.push_back(config_.second_exponential_probe_scale * start_bitrate_);
   }
   auto result = InitiateProbing(at_time, probes, true);
-  if (!result.empty() && relay_path_ && relay_config_.initial_retry_limit > 0) {
+  if (!result.empty() && relay_config_.initial_retry_limit > 0) {
     initial_retry_deadline_ =
         at_time + TimeDelta::Millis(relay_config_.initial_retry_window_ms);
     initial_probe_rate_ = result.back().target_data_rate;
@@ -165,13 +165,13 @@ std::vector<ProbeClusterConfig> ProbeController::SetEstimatedBitrate(
 }
 
 bool ProbeController::HasSignificantSettledLoss(Timestamp at_time) const {
-  return relay_path_ && relay_config_.probe_settle_ms > 0 &&
+  return relay_config_.probe_settle_ms > 0 &&
          at_time - last_feedback_time_ <= TimeDelta::Seconds(1) &&
          settled_packets_ >= 20 && settled_lost_ * 10 >= settled_packets_;
 }
 
 TimeDelta ProbeController::ProbeResultWaitTime() const {
-  if (!relay_path_ || relay_config_.probe_settle_ms <= 0)
+  if (relay_config_.probe_settle_ms <= 0)
     return kMaxWaitingTimeForProbingResult;
   // Keep the native one-second deadline unless the bounded RTT/grace window
   // itself needs longer. Allow one feedback interval after settling, never an
@@ -188,7 +188,7 @@ TimeDelta ProbeController::ContinuationObservationTime() const {
 }
 
 bool ProbeController::HasProbeRiskPolicy() const {
-  return relay_path_ && relay_config_.post_probe_observation_ms > 0 &&
+  return relay_config_.post_probe_observation_ms > 0 &&
          relay_config_.failed_probe_backoff_ms > 0;
 }
 
@@ -230,7 +230,7 @@ void ProbeController::RecordProbeFailure(Timestamp at_time,
 
 void ProbeController::RememberCongestedProbe(Timestamp at_time) {
   const int probe_id = next_probe_cluster_id_ - 1;
-  if (!relay_path_ || relay_config_.failed_probe_backoff_ms <= 0 ||
+  if (relay_config_.failed_probe_backoff_ms <= 0 ||
       last_probe_target_ <= DataRate::Zero() || !IsProbeResultValid(probe_id) ||
       probe_id == last_adopted_probe_id_ || probe_id == last_failed_probe_id_)
     return;
@@ -332,7 +332,7 @@ const char* ProbeController::ProbeResultBlockReason(
     return "result_expired";
   if (last_probe_result_id_ != next_probe_cluster_id_ - 1)
     return "waiting_valid_probe";
-  if (relay_path_ && relay_config_.probe_settle_ms > 0) {
+  if (relay_config_.probe_settle_ms > 0) {
     if (bandwidth_limited_cause_ ==
         BandwidthLimitedCause::kRttBasedBackOffHighRtt)
       return "bandwidth_limited";
@@ -367,13 +367,12 @@ const char* ProbeController::ContinuationBlockReason(Timestamp at_time) const {
   if (const char* reason = ProbeResultBlockReason(at_time, true)) return reason;
   // A sparse desktop does not exercise the newly measured rate. Keep periodic
   // ALR discovery, but do not turn one successful burst into a rapid chain.
-  if (relay_path_ && relay_config_.continuation_observation_ms > 0 &&
+  if (relay_config_.continuation_observation_ms > 0 &&
       alr_start_time_)
     return "application_limited";
   // Adopting a completed measurement lets the current delay/loss estimators
   // handle recovery. Sending more probe traffic still obeys their backoff.
-  if (relay_path_ &&
-      (bandwidth_limited_cause_ == BandwidthLimitedCause::kLossLimitedBwe ||
+  if ((bandwidth_limited_cause_ == BandwidthLimitedCause::kLossLimitedBwe ||
        bandwidth_limited_cause_ ==
            BandwidthLimitedCause::kDelayBasedLimitedDelayIncreased))
     return "bandwidth_limited";
@@ -447,7 +446,7 @@ std::vector<ProbeClusterConfig> ProbeController::RequestProbe(
         // policy instead of making each transient drop a lower ceiling.
         auto probes = InitiateProbing(
             at_time, std::vector<DataRate>{suggested_probe},
-            relay_path_ && relay_config_.probe_settle_ms > 0);
+            relay_config_.probe_settle_ms > 0);
         if (!probes.empty()) last_bwe_drop_probing_time_ = at_time;
         return probes;
       }
@@ -603,7 +602,7 @@ std::vector<ProbeClusterConfig> ProbeController::InitiateProbing(
   DataRate max_probe_bitrate = max_bitrate_;
   if (max_total_allocated_bitrate_ > DataRate::Zero())
     max_probe_bitrate = std::min(max_probe_bitrate, max_total_allocated_bitrate_);
-  if (relay_path_ && (now < failed_probe_ceiling_expires_ || recovering))
+  if (now < failed_probe_ceiling_expires_ || recovering)
     max_probe_bitrate = std::min(
         max_probe_bitrate, std::max(estimated_bitrate_, recovery_ceiling));
   if (recovering) {
@@ -674,16 +673,20 @@ std::vector<ProbeClusterConfig> ProbeController::InitiateProbing(
 void ProbeController::SetRelayPath(bool relay_path) {
   relay_path_ = relay_path;
   config_ = ProbeControllerConfig();
-  if (relay_path) {
-    config_.first_exponential_probe_scale = relay_config_.first_probe_scale;
-    config_.second_exponential_probe_scale = relay_config_.second_probe_scale;
-    config_.alr_probe_scale = relay_config_.alr_probe_scale;
-    config_.further_exponential_probe_scale = relay_config_.further_probe_scale;
-    // Use the same policy for startup, ALR and recovery. A late recovery
-    // probe must not silently revert to short, burst-sensitive sampling.
-    config_.min_probe_duration = TimeDelta::Millis(relay_config_.probe_duration_ms);
-    config_.min_probe_delta = TimeDelta::Millis(relay_config_.probe_delta_ms);
-  }
+  // Direct internet paths suffer the same token-bucket shapers and burst loss
+  // as relay paths. The upstream 3x/6x short-burst startup probes can ratchet
+  // the estimate far above the sustained UDP capacity on such paths, then the
+  // resulting loss leaves the encoder/keyframe loop saturated. Use the
+  // loss-aware policy (longer probe duration, settled feedback, bounded
+  // continuation and failure backoff) for direct paths too.
+  config_.first_exponential_probe_scale = relay_config_.first_probe_scale;
+  config_.second_exponential_probe_scale = relay_config_.second_probe_scale;
+  config_.alr_probe_scale = relay_config_.alr_probe_scale;
+  config_.further_exponential_probe_scale = relay_config_.further_probe_scale;
+  // Use the same policy for startup, ALR and recovery. A late recovery
+  // probe must not silently revert to short, burst-sensitive sampling.
+  config_.min_probe_duration = TimeDelta::Millis(relay_config_.probe_duration_ms);
+  config_.min_probe_delta = TimeDelta::Millis(relay_config_.probe_delta_ms);
 }
 
 void ProbeController::OnVideoPacketSent() { video_started_ = true; }
@@ -709,7 +712,7 @@ void ProbeController::OnProbeResult(int id, double received_fraction) {
       std::max(last_probe_received_fraction_, received_fraction);
   // A partial estimate may never pass the relay's coverage/loss checks. Keep
   // the bounded startup retries until congestion control actually adopts it.
-  if (!relay_path_ || relay_config_.probe_settle_ms <= 0)
+  if (relay_config_.probe_settle_ms <= 0)
     initial_retry_deadline_ = Timestamp::MinusInfinity();
 }
 
@@ -777,7 +780,7 @@ void ProbeController::SetTransportLossSample(int settled_packets,
 
 void ProbeController::LogState(Timestamp at_time) const {
   const char* reason = ContinuationBlockReason(at_time);
-  LOG_DEBUG("Probe state: state={} latest_id={} result_id={} received_fraction={} "
+  LOG_INFO("Probe state: state={} latest_id={} result_id={} received_fraction={} "
             "continuation={} startup_retries={} startup_window_ms={} "
             "allocation_limit_bps={} failure_ceiling_bps={} failure_hold_ms={} "
             "probe_failures={} recovery_wait_ms={} recovery_risk_bps={}",
