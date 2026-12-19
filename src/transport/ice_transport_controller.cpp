@@ -4086,19 +4086,23 @@ void IceTransportController::UpdateFecProtection() {
         ? double(sent_protection) / (sent_media + sent_protection) : 0;
     for (const auto &item : stream_senders_) {
       const auto &c = item.second;
-      if (!active(c))
-        continue;
-      if (c->type == StreamType::kVideo && c->codec)
+      if (!c) continue;
+      if (c->type == StreamType::kVideo && c->codec && active(c))
         ++videos;
-      if (c->type == StreamType::kAudio)
-        ++audio;
-      if (c->type == StreamType::kData)
-        ++data;
+      // Audio and data channels exist for the whole call, even when they are
+      // momentarily silent/idle. Counting only packets from the last 100 ms
+      // toggled the video budget by 90-150 kbps whenever the mouse moved or a
+      // key was pressed, forcing an NVENC reconfigure (and frame drops) each
+      // time. Reserve a small constant share for them instead.
+      if (c->type == StreamType::kAudio) ++audio;
+      if (c->type == StreamType::kData) ++data;
     }
-    // Audio currently bypasses the video pacer. Reserve its 32 kbit/s Opus
-    // payload plus 100 RTP packets/s headers conservatively, per active stream.
+    // Opus payload is 32 kbps; keep the original conservative 64 kbps
+    // allowance for its packet headers and active speech. Input/clipboard data
+    // is low-rate, so reserve a flat 12 kbps instead of 10% of the whole path
+    // (which used to toggle the video budget whenever the mouse moved).
     const int64_t other =
-        int64_t(audio) * 64000 + (data ? target_bitrate_ / 10 : 0);
+        int64_t(audio) * 64000 + (data ? 12000 : 0);
     int64_t video_budget = std::max<int64_t>(0, target_bitrate_ - other);
     const int limit = video_bitrate_limit_bps_;
     if (limit > 0) video_budget = std::min<int64_t>(video_budget, limit);
@@ -4323,9 +4327,29 @@ void IceTransportController::UpdateVideoBitrateAllocation() {
         continue;
       }
 
+      int target_bitrate = static_cast<int>(
+          context->fec_protection.media_bitrate_bps);
+      // Video budget still moves by a few percent as packet-header fraction
+      // and RTX feedback fluctuate. Reconfiguring NVENC (and reallocating the
+      // frame budget) once per second for small changes stalls the encode
+      // queue and shows up as periodic single-digit-FPS hitches. Hold the
+      // applied target inside a hysteresis band; only follow meaningful budget
+      // changes or a real congestion drop.
+      if (context->applied_target_bitrate.has_value() &&
+          *context->applied_target_bitrate > 0) {
+        const int applied = *context->applied_target_bitrate;
+        const int delta = target_bitrate >= applied
+                              ? target_bitrate - applied
+                              : applied - target_bitrate;
+        const int hold_band = std::max(24000, applied * 4 / 100);
+        const bool urgent_drop = target_bitrate * 100 < applied * 85;
+        if (!urgent_drop && delta < hold_band) {
+          target_bitrate = applied;
+        }
+      }
       const int per_video_bitrate = context->video_rate_control.SetRates(
-          static_cast<int>(context->fec_protection.media_bitrate_bps),
-          media_config_.min_bitrate, cwnd_reduce_ratio_, now_ms);
+          target_bitrate, media_config_.min_bitrate, cwnd_reduce_ratio_,
+          now_ms);
       context->desired_target_bitrate = per_video_bitrate;
       // Admission pauses at zero; avoid passing unsupported zero to codecs.
       if (per_video_bitrate <= 0) continue;
@@ -4487,11 +4511,44 @@ bool IceTransportController::Process() {
     std::shared_lock<std::shared_mutex> lock(stream_senders_mutex_);
     for (const auto& [channel_name, context] : stream_senders_) {
       if (!context || context->type != StreamType::kVideo) continue;
+      const int64_t diag_dt_ms = context->last_diag_ms > 0
+                                     ? now_ms - context->last_diag_ms
+                                     : 1000;
+      const int64_t safe_dt_ms = std::max<int64_t>(1, diag_dt_ms);
+      const uint64_t capture_total =
+          context->capture_input_frame_total.load(std::memory_order_acquire);
+      const uint64_t pacer_rejected_total =
+          context->pacer_rejected_frame_total.load(std::memory_order_acquire);
+      const uint64_t encode_dropped_total =
+          context->encode_queue_dropped_frame_total.load(
+              std::memory_order_acquire);
+      const int capture_fps = context->last_diag_ms > 0
+                                  ? static_cast<int>(
+                                        (capture_total -
+                                         context->last_diag_capture_total) *
+                                        1000 / safe_dt_ms)
+                                  : 0;
+      const uint64_t pacer_rejected_1s =
+          context->last_diag_ms > 0
+              ? pacer_rejected_total -
+                    context->last_diag_pacer_rejected_total
+              : 0;
+      const uint64_t encode_dropped_1s =
+          context->last_diag_ms > 0
+              ? encode_dropped_total -
+                    context->last_diag_encode_queue_dropped_total
+              : 0;
+      context->last_diag_ms = now_ms;
+      context->last_diag_capture_total = capture_total;
+      context->last_diag_pacer_rejected_total = pacer_rejected_total;
+      context->last_diag_encode_queue_dropped_total = encode_dropped_total;
       LOG_INFO(
           "Video send state: channel={} bwe_target_bps={} available_bps={} "
           "video_budget_bps={} fec_media_bps={} applied_encoder_bps={} "
           "desired_encoder_bps={} encoded_bps={} cwnd_ratio={} input_fps={} "
-          "encoded_fps={} rate_dropped={} send_dropped={}",
+          "encoded_fps={} capture_fps={} pacer_rejected_1s={} "
+          "encq_dropped_1s={} rate_dropped={} send_dropped={} "
+          "fec_ratio={:.2f} qp={}",
           channel_name, target_bitrate_, available_transport_bitrate_,
           video_transport_bitrate_bps_.load(),
           static_cast<int64_t>(context->fec_protection.media_bitrate_bps),
@@ -4502,8 +4559,11 @@ bool IceTransportController::Process() {
           cwnd_reduce_ratio_,
           context->video_rate_control.encoder_input_fps(now_ms),
           context->measured_encoded_frame_rate,
+          capture_fps, pacer_rejected_1s, encode_dropped_1s,
           context->video_rate_control.rate_dropped_frames(),
-          context->video_rate_control.cwnd_dropped_frames());
+          context->video_rate_control.cwnd_dropped_frames(),
+          context->fec_protection.source_ratio,
+          context->last_encoder_quality_stats.qp);
     }
   }
 

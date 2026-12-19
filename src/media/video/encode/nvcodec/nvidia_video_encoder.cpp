@@ -357,6 +357,18 @@ int NvidiaVideoEncoder::SetTargetBitrate(int bitrate) {
     LOG_WARN("NVENC target bitrate clamped: requested={} max={}", bitrate,
              max_bitrate_);
   }
+  // Reconfigure is a synchronous NVENC API call on the encode queue. Ignore
+  // sub-2% adjustments so packet-header/FEC feedback noise never stalls frame
+  // encoding; callers already rate-limit larger changes with hysteresis.
+  const int current_bitrate = static_cast<int>(average_bitrate_);
+  const int bitrate_delta = target_bitrate >= current_bitrate
+                                ? target_bitrate - current_bitrate
+                                : current_bitrate - target_bitrate;
+  if (current_bitrate > 0 &&
+      static_cast<int64_t>(bitrate_delta) * 100 <
+          static_cast<int64_t>(current_bitrate) * 2) {
+    return 0;
+  }
   average_bitrate_ = target_bitrate;
 
   NV_ENC_RECONFIGURE_PARAMS reconfig_params;

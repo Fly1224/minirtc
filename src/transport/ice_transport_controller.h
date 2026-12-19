@@ -345,6 +345,10 @@ class IceTransportController
     std::atomic<uint64_t> pacer_rejected_oldest_wait_only_total{0};
     std::atomic<uint64_t> pacer_rejected_both_total{0};
     std::atomic<uint64_t> encode_queue_dropped_frame_total{0};
+    int64_t last_diag_ms = 0;
+    uint64_t last_diag_capture_total = 0;
+    uint64_t last_diag_pacer_rejected_total = 0;
+    uint64_t last_diag_encode_queue_dropped_total = 0;
     int64_t frame_admission_window_started_ms = 0;
     uint64_t frame_admission_window_capture_start = 0;
     uint64_t frame_admission_window_pacer_rejected_start = 0;
@@ -591,7 +595,7 @@ class IceTransportController
   bool audio_data_srtp_enabled_ = false;
   bool video_rtx_enabled_ = false;
   bool video_fec_enabled_ = false;
-  std::atomic<FecMode> fec_mode_{FecMode::kAdaptive};
+  std::atomic<FecMode> fec_mode_{FecMode::kOff};
   uint64_t fec_config_version_ = 0;
   bool fec_update_queued_ = false;  // Guarded by stream_senders_mutex_.
   int64_t rtx_bitrate_limit_bps_ = 0;  // Guarded by stream_senders_mutex_.
