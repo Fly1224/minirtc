@@ -21,6 +21,14 @@ constexpr int64_t kLossUpdateInterval = 1000;
 // admission instead of turning into persistent packet loss.
 constexpr float kDefaultPaceMultiplier = 1.15f;
 
+// Manual testing on the direct UDP path shows a hard path policer: bursts
+// above ~1.6 Mbps trigger a penalty period where even 350 kbps suffers 75%+
+// loss for tens of seconds. 1.7.9 stayed stable around 1.0-1.15 Mbps while
+// 1.7.10 let padding/ALR/recovery probes climb to 1.6-1.95 Mbps and collapsed.
+// Keep the BWE target under a conservative ceiling so pacing (1.15x) and
+// encoder frame bursts never cross the policer threshold.
+constexpr int64_t kPathSafeMaxTargetBitrateBps = 1200000;
+
 }  // namespace
 
 BandwidthLimitedCause GetBandwidthLimitedCause(LossBasedState loss_based_state,
@@ -70,7 +78,10 @@ CongestionControl::CongestionControl(StartingBitrates starting_bitrates,
   constraints.starting_rate =
       DataRate::BitsPerSec(starting_bitrates_.direct_bps);
   initial_constraints_ = constraints;
-  probe_controller_->EnablePeriodicAlrProbing(true);
+  // Periodic ALR probing pushed the estimate from ~1.1 Mbps to 1.75-1.95 Mbps
+  // while the desktop was idle, triggering the path policer right before the
+  // user resumed interacting. No periodic upward probes.
+  probe_controller_->EnablePeriodicAlrProbing(false);
 }
 
 CongestionControl::~CongestionControl() {}
@@ -210,6 +221,9 @@ std::vector<ProbeClusterConfig> CongestionControl::ResetConstraints(
   min_target_rate_ = new_constraints.min_data_rate.value_or(DataRate::Zero());
   max_data_rate_ =
       new_constraints.max_data_rate.value_or(DataRate::PlusInfinity());
+  // Bound all target/probe/padding growth to the path's safe ceiling.
+  max_data_rate_ = std::min(
+      max_data_rate_, DataRate::BitsPerSec(kPathSafeMaxTargetBitrateBps));
   starting_rate_ = new_constraints.starting_rate;
   ClampConstraints();
 

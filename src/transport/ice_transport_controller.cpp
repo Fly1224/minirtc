@@ -839,26 +839,11 @@ int IceTransportController::SendVideo(const MiniRtcVideoFrame* video_frame,
   }
 
   if (task_queue_encode_) {
-    // A low-bandwidth link cannot carry a 1080p stream at 60 fps without
-    // crushing every frame to QP 45+. Trade excess frame rate for per-frame
-    // bits so text stays readable at the same BWE target.
-    const int64_t bwe_target_bps = target_bitrate_ > 0
-                                       ? target_bitrate_
-                                       : video_transport_bitrate_bps_.load();
-    int effective_max_frame_rate = media_config_.max_frame_rate;
-    if (bwe_target_bps > 0 && effective_max_frame_rate > 15) {
-      if (bwe_target_bps < 1000000) {
-        effective_max_frame_rate = std::min(effective_max_frame_rate, 15);
-      } else if (bwe_target_bps < 1600000) {
-        effective_max_frame_rate = std::min(effective_max_frame_rate, 20);
-      } else if (bwe_target_bps < 2800000) {
-        effective_max_frame_rate = std::min(effective_max_frame_rate, 30);
-      } else if (bwe_target_bps < 4500000) {
-        effective_max_frame_rate = std::min(effective_max_frame_rate, 45);
-      }
-    }
+    // Keep the configured frame rate (60 fps) regardless of BWE target.
+    // Dropping the frame rate makes remote desktop look frozen and was
+    // explicitly rejected in 1.7.10 testing.
     if (!video_frame_cadences_[channel_name].Accept(
-            clock_->CurrentTimeUs(), effective_max_frame_rate))
+            clock_->CurrentTimeUs(), media_config_.max_frame_rate))
       return 0;
     context->capture_input_frame_total.fetch_add(1,
                                                  std::memory_order_relaxed);
@@ -873,7 +858,7 @@ int IceTransportController::SendVideo(const MiniRtcVideoFrame* video_frame,
                                             media_config_.min_bitrate, 0);
       }
       if (context->video_rate_control.DropFrame(
-              clock_->CurrentTimeUs(), effective_max_frame_rate,
+              clock_->CurrentTimeUs(), media_config_.max_frame_rate,
               keyframe_pending)) {
         return 0;
       }
