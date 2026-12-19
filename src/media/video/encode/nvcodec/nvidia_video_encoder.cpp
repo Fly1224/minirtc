@@ -137,9 +137,9 @@ int NvidiaVideoEncoder::Init(const MediaCodecConfig& config) {
     encodeConfig.rcParams.minQP.qpIntra = 18;
     encodeConfig.rcParams.minQP.qpInterP = 20;
     encodeConfig.rcParams.minQP.qpInterB = 22;
-    encodeConfig.rcParams.maxQP.qpIntra = 35;
-    encodeConfig.rcParams.maxQP.qpInterP = 37;
-    encodeConfig.rcParams.maxQP.qpInterB = 40;
+    encodeConfig.rcParams.maxQP.qpIntra = 44;
+    encodeConfig.rcParams.maxQP.qpInterP = 47;
+    encodeConfig.rcParams.maxQP.qpInterB = 48;
 
     encodeConfig.rcParams.averageBitRate = average_bitrate_;
     // use the default VBV buffer size

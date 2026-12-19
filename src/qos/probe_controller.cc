@@ -386,6 +386,12 @@ std::vector<ProbeClusterConfig> ProbeController::ContinueProbing(
   if (state_ != State::kWaitingForProbingResult ||
       ContinuationBlockReason(at_time))
     return {};
+  // A single bounded startup probe is enough to seed the estimate. Token-bucket
+  // paths accept short bursts well above their sustained UDP capacity, so
+  // chaining exponential probes on burst receipts ratchets the target far past
+  // what the path can carry. Growth beyond the first probe is left to the
+  // loss-based estimator using real media traffic.
+  if (relay_config_.further_probe_scale <= 1.0) return {};
   // Re-evaluate using the current estimate after settling, never the peak
   // reported by an earlier partial cluster. This is a bounded relay policy,
   // not a substitute for WebRTC's optional network-state capacity estimator.

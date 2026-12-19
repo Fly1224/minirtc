@@ -4478,6 +4478,27 @@ bool IceTransportController::Process() {
     });
   }
 
+  const int64_t now_ms = clock_->CurrentTimeMs();
+  if (now_ms - last_video_send_diag_ms_ >= 1000) {
+    last_video_send_diag_ms_ = now_ms;
+    std::shared_lock<std::shared_mutex> lock(stream_senders_mutex_);
+    for (const auto& [channel_name, context] : stream_senders_) {
+      if (!context || context->type != StreamType::kVideo) continue;
+      LOG_INFO(
+          "Video send state: channel={} bwe_target_bps={} available_bps={} "
+          "video_budget_bps={} fec_media_bps={} applied_encoder_bps={} "
+          "desired_encoder_bps={} encoded_bps={} cwnd_ratio={}",
+          channel_name, target_bitrate_, available_transport_bitrate_,
+          video_transport_bitrate_bps_.load(),
+          static_cast<int64_t>(context->fec_protection.media_bitrate_bps),
+          context->applied_target_bitrate.value_or(-1),
+          context->desired_target_bitrate.value_or(-1),
+          static_cast<int64_t>(
+              context->video_rate_control.encoded_bitrate_bps(now_ms)),
+          cwnd_reduce_ratio_);
+    }
+  }
+
   return true;
 }
 }  // namespace minirtc

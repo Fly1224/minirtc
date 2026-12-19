@@ -365,7 +365,6 @@ void SendSideBandwidthEstimation::UpdateEstimate(Timestamp at_time) {
                             at_time - last_loss_packet_report_ <
                                 TimeDelta::Seconds(2);
     if (fresh_loss && loss > high_loss_threshold_ &&
-        !has_decreased_since_last_fraction_loss_ &&
         (at_time - time_last_decrease_) >=
             (kBweDecreaseInterval + last_round_trip_time_)) {
       DataRate loss_capped = DataRate::BitsPerSec(

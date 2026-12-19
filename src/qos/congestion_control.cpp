@@ -12,11 +12,14 @@ namespace {
 constexpr int64_t kLossUpdateInterval = 1000;
 
 // Pacing-rate relative to our target send rate.
-// Multiplicative factor that is applied to the target bitrate to calculate
-// the number of bytes that can be transmitted per interval.
-// Increasing this factor will result in lower delays in cases of bitrate
-// overshoots from the encoder.
-constexpr float kDefaultPaceMultiplier = 2.5f;
+// A small headroom absorbs screen-content frame bursts while keeping the
+// on-wire sustained rate close to the BWE target. The upstream 2.5x factor
+// lets the pacer sustain 2.5x target when the encoder overshoots its rate,
+// which on a ~1 Mbps token-bucket path causes ~60% loss: the acknowledged
+// bitrate lower bound then pins BWE near the overloaded level and video
+// freezes. Excess frames now queue for the encoder rate controller / frame
+// admission instead of turning into persistent packet loss.
+constexpr float kDefaultPaceMultiplier = 1.15f;
 
 }  // namespace
 

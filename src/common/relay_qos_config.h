@@ -33,7 +33,7 @@ struct RelayQosConfig {
   int initial_retry_window_ms = 30000;
   int initial_retry_limit = 2;
   int probe_settle_ms = 150;
-  double further_probe_scale = 1.5;
+  double further_probe_scale = 0.0;
 
   // A short probe receipt is not evidence of sustained capacity. Observe
   // ordinary traffic before another increase. Remember congested probes while
